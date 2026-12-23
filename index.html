@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#102a43">
+<title>Smart Bus Watch — Tarbes</title>
+<style>
+:root{font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#142536;background:#f3f6f9}
+*{box-sizing:border-box}body{margin:0}.wrap{max-width:760px;margin:auto;padding:18px}
+header{background:#102a43;color:white;padding:22px;border-radius:20px;margin:12px 0 18px}
+h1{margin:0 0 6px;font-size:26px}header p{margin:0;color:#d9e6f2}
+.pill{display:inline-block;background:#d9f4e5;color:#12643a;border-radius:99px;padding:5px 10px;font-size:12px;font-weight:700;margin-bottom:12px}
+.card{background:white;border:1px solid #e1e8ef;border-radius:16px;padding:17px;margin:12px 0;box-shadow:0 3px 12px #16324a0a}
+label{display:block;font-weight:700;margin:12px 0 6px}select,button{width:100%;padding:13px;border:1px solid #cbd6e1;border-radius:11px;font-size:16px;background:white;color:#142536}
+button{background:#126b52;color:white;border:0;font-weight:700;margin-top:14px;cursor:pointer}
+.line{display:flex;gap:10px}.line>*{flex:1;min-width:0}
+.status{padding:14px;border-radius:12px;background:#fff4d8;color:#76500a;font-weight:700;margin:12px 0}
+.arrival{display:flex;justify-content:space-between;align-items:center;padding:13px 0;border-top:1px solid #edf1f4;gap:12px}
+.big{font-size:25px;font-weight:800;white-space:nowrap}.muted{color:#647789;font-size:13px}
+.tag{font-size:11px;border-radius:99px;background:#e8eef5;padding:4px 8px;display:inline-block}
+.note{font-size:13px;color:#526779;line-height:1.5}.error{color:#a22}
+footer{padding:12px 3px 30px;color:#617486;font-size:12px;line-height:1.5}
+</style></head>
+<body><main class="wrap">
+<header><span class="pill">TARBES · TLP MOBILITÉS</span><h1>🚌 Smart Bus Watch</h1><p>T1 + T2 · Suivi des arrivées à l’arrêt</p></header>
+<section class="card">
+<div class="line"><div><label for="route">Ligne</label><select id="route"><option value="T1">T1</option><option value="T2">T2</option></select></div>
+<div><label for="stop">Arrêt</label><select id="stop"><option>Chargement…</option></select></div></div>
+<button id="refresh">Actualiser les bus</button>
+<p class="muted" id="updated">Chargement des arrêts TLP…</p>
+</section>
+<section class="card">
+<h2 style="margin:0 0 8px;font-size:19px">Prochains passages</h2>
+<div id="status" class="status">Connexion aux données TLP…</div>
+<div id="arrivals"><p class="muted">Choisissez une ligne et un arrêt.</p></div>
+<div id="passed" class="note"></div>
+</section>
+<section class="card">
+<strong>Comment lire les informations ?</strong>
+<p class="note">« Temps réel » signifie qu’une prédiction est présente dans le flux officiel. « Horaire théorique » est l’heure prévue, pas une confirmation que le bus est en route. « Passage non confirmé » signifie que nous n’avons pas de preuve fiable que le bus est déjà passé.</p>
+<p class="note">Si le GPS du bus est coupé et qu’aucun autre capteur autorisé ne le détecte, aucune application ne peut garantir sa position exacte.</p>
+</section>
+<footer>Prototype indépendant non officiel, non affilié à TLP Mobilités. Données publiques TLP GTFS / GTFS-RT. Aucune position de bus n’est inventée.</footer>
+</main>
+<script>
+const routeEl=document.getElementById('route'), stopEl=document.getElementById('stop');
+const statusEl=document.getElementById('status'), arrivalsEl=document.getElementById('arrivals');
+const passedEl=document.getElementById('passed'), updatedEl=document.getElementById('updated');
+async function loadStops(){
+ stopEl.innerHTML='<option>Chargement…</option>';
+ try{
+  const r=await fetch('/api/stops?route='+routeEl.value); if(!r.ok) throw new Error(await r.text());
+  const stops=await r.json(); stopEl.innerHTML='';
+  stops.forEach(s=>{const o=document.createElement('option');o.value=s.stop_id;o.textContent=s.name;stopEl.appendChild(o)});
+  if(!stops.length) stopEl.innerHTML='<option value="">Aucun arrêt trouvé</option>';
+  await loadArrivals();
+ }catch(e){stopEl.innerHTML='<option value="">Erreur de chargement</option>';statusEl.textContent='Impossible de charger les arrêts TLP : '+e.message;statusEl.className='status error'}
+}
+function fmt(iso){return new Date(iso).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}
+async function loadArrivals(){
+ if(!stopEl.value)return;
+ statusEl.textContent='Vérification du flux TLP…'; statusEl.className='status';
+ arrivalsEl.innerHTML=''; passedEl.textContent='';
+ try{
+  const r=await fetch('/api/arrivals?route='+routeEl.value+'&stop_id='+encodeURIComponent(stopEl.value));
+  if(!r.ok) throw new Error(await r.text());
+  const data=await r.json();
+  statusEl.textContent=data.feed_ok?'Flux temps réel TLP accessible':'Flux temps réel indisponible — horaires seulement';
+  statusEl.className='status';
+  if(!data.arrivals.length) arrivalsEl.innerHTML='<p class="muted">Aucun prochain passage trouvé dans les horaires chargés pour cet arrêt.</p>';
+  data.arrivals.forEach(a=>{
+   const div=document.createElement('div');div.className='arrival';
+   const left=document.createElement('div');
+   left.innerHTML='<strong>'+escapeHtml(a.destination||'Direction non précisée')+'</strong><br><span class="tag">'+escapeHtml(a.status)+'</span>';
+   const right=document.createElement('div');right.style.textAlign='right';
+   right.innerHTML='<div class="big">'+a.minutes+' min</div><div class="muted">'+fmt(a.predicted)+'</div>';
+   div.append(left,right);arrivalsEl.appendChild(div);
+  });
+  passedEl.textContent=data.passed_status+'. '+data.explanation;
+  updatedEl.textContent='Dernière vérification : '+new Date().toLocaleTimeString('fr-FR')+' · Positions véhicules dans le flux pour cette ligne : '+data.vehicle_positions_count;
+ }catch(e){statusEl.textContent='Erreur : '+e.message;statusEl.className='status error'}
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+routeEl.addEventListener('change',loadStops);stopEl.addEventListener('change',loadArrivals);
+document.getElementById('refresh').addEventListener('click',loadArrivals);
+loadStops();setInterval(loadArrivals,30000);
+</script></body></html>
